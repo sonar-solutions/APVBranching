@@ -78,8 +78,8 @@ def get_all_projects(org):
     return resp.json().get("projects", [])
 
 
-def set_project_branch(session, org, project, default_branch):
-    """Update a project's default branch, preserving all other required fields."""
+def set_project_branch(session, org, project, default_branch, branching_behavior):
+    """Update a project's default branch and branching behavior, preserving all other required fields."""
     headers = get_headers()
     url = f"{BASE_URL}/{org}/projects/{project['name']}"
     payload = {
@@ -87,6 +87,7 @@ def set_project_branch(session, org, project, default_branch):
         "catalog": project.get("catalog"),
         "groups": project.get("groups"),
         "default_branch": default_branch,
+        "branching_behavior": branching_behavior,
         "external_identifier": project.get("external_identifier"),
     }
     resp = session.post(url, headers=headers, json=payload, timeout=30)
@@ -105,6 +106,7 @@ def save_state(projects, state_file):
         "projects": {
             p["name"]: {
                 "default_branch": p.get("default_branch"),
+                "branching_behavior": p.get("branching_behavior"),
             }
             for p in projects
         },
@@ -166,7 +168,8 @@ def set_master_mode(workers, state_file, target_branch, dry_run=False):
         for project in projects:
             name = project["name"]
             current_branch = project.get("default_branch", "none")
-            print(f"  {name}: {current_branch} -> {target_branch}")
+            current_behavior = project.get("branching_behavior", "unknown")
+            print(f"  {name}: {current_branch} ({current_behavior}) -> {target_branch} (specified_branch)")
         print(f"\n[DRY RUN] No changes made. {len(projects)} project(s) would be updated.")
         return
 
@@ -175,14 +178,14 @@ def set_master_mode(workers, state_file, target_branch, dry_run=False):
 
 
 def _apply_branch_updates(org, projects, target_branch, workers, dry_run):
-    """Set all projects to target_branch using a thread pool."""
+    """Set all projects to target_branch (with specified_branch behavior) using a thread pool."""
     print(f"Updating all projects to {target_branch} with {workers} workers...")
 
     def update(project):
         name = project["name"]
         try:
-            set_project_branch(make_session(), org, project, target_branch)
-            print(f"  [OK] {name} -> default_branch={target_branch}")
+            set_project_branch(make_session(), org, project, target_branch, "specified_branch")
+            print(f"  [OK] {name} -> default_branch={target_branch}, branching_behavior=specified_branch")
             return None
         except requests.HTTPError as e:
             print(f"  [FAIL] {name}: {e}", file=sys.stderr)
@@ -266,7 +269,7 @@ def check_and_restore_mode(workers, state_file, dry_run=False, force=False):
             if not prior:
                 print(f"  [SKIP] {name}: no prior settings in state file.")
             else:
-                print(f"  {name}: -> default_branch={prior.get('default_branch')}")
+                print(f"  {name}: -> default_branch={prior.get('default_branch')}, branching_behavior={prior.get('branching_behavior')}")
         print(f"\n[DRY RUN] No changes made. {len(projects)} project(s) would be restored.")
         return
 
@@ -279,8 +282,8 @@ def check_and_restore_mode(workers, state_file, dry_run=False, force=False):
             print(f"  [SKIP] {name}: no prior settings found in state file.", file=sys.stderr)
             return None
         try:
-            set_project_branch(make_session(), org, project, prior["default_branch"])
-            print(f"  [OK] {name} -> default_branch={prior['default_branch']}")
+            set_project_branch(make_session(), org, project, prior["default_branch"], prior["branching_behavior"])
+            print(f"  [OK] {name} -> default_branch={prior['default_branch']}, branching_behavior={prior['branching_behavior']}")
             return None
         except requests.HTTPError as e:
             print(f"  [FAIL] {name}: {e}", file=sys.stderr)
