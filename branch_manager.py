@@ -79,17 +79,22 @@ def get_all_projects(org):
 
 
 def set_project_branch(session, org, project, default_branch, branching_behavior):
-    """Update a project's default branch and branching behavior, preserving all other required fields."""
+    """Update a project's default branch and branching behavior, preserving all other required fields.
+
+    The API rejects default_branch when branching_behavior is latest_aligned_branch,
+    so that field is omitted in that case.
+    """
     headers = get_headers()
     url = f"{BASE_URL}/{org}/projects/{project['name']}"
     payload = {
         "name": project["name"],
         "catalog": project.get("catalog"),
         "groups": project.get("groups"),
-        "default_branch": default_branch,
         "branching_behavior": branching_behavior,
         "external_identifier": project.get("external_identifier"),
     }
+    if branching_behavior != "latest_aligned_branch":
+        payload["default_branch"] = default_branch
     resp = session.post(url, headers=headers, json=payload, timeout=30)
     resp.raise_for_status()
     return resp.json()
@@ -289,6 +294,11 @@ def check_and_restore_mode(workers, state_file, dry_run=False, force=False):
             print(f"  [FAIL] {name}: {e}", file=sys.stderr)
             return name
 
+    latest_aligned = [
+        p["name"] for p in projects
+        if prior_settings.get(p["name"], {}).get("branching_behavior") == "latest_aligned_branch"
+    ]
+
     errors = []
     with ThreadPoolExecutor(max_workers=workers) as executor:
         for result in as_completed(executor.submit(restore, p) for p in projects):
@@ -300,6 +310,13 @@ def check_and_restore_mode(workers, state_file, dry_run=False, force=False):
         sys.exit(1)
     else:
         print(f"\nAll {len(projects)} project(s) restored to their prior settings.")
+        if latest_aligned:
+            print(
+                f"\nWARNING: {len(latest_aligned)} project(s) restored to latest_aligned_branch mode: {latest_aligned}\n"
+                "These projects' 'latest aligned' branch now reflects the APV scan branch rather than their\n"
+                "original branch. They will self-correct once your normal CI runs an alignment against their\n"
+                "intended branch."
+            )
         os.remove(state_file)
         print(f"Deleted state file '{state_file}'.")
 
